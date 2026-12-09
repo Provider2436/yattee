@@ -79,6 +79,19 @@ final class QueueManager {
         settingsManager?.queueEnabled ?? true
     }
 
+    /// Whether videos are queued while the player is empty, so there is no
+    /// mini player to reach the queue from.
+    var hasIdleQueue: Bool {
+        guard isQueueEnabled, let playerState else { return false }
+        return playerState.currentVideo == nil && playerState.hasNext
+    }
+
+    /// Starts an idle queue with its first video, opening the player.
+    func playIdleQueue() {
+        guard hasIdleQueue, let first = playerState?.advanceQueue() else { return }
+        playerService?.openVideo(first.video)
+    }
+
     // MARK: - Queue Operations
 
     /// Adds a video to the end of the queue.

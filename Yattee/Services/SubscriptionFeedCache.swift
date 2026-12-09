@@ -115,6 +115,16 @@ final class SubscriptionFeedCache {
     /// Current page for Invidious feed pagination (1-based).
     private var currentPage = 1
 
+    /// Videos per page of the Invidious feed.
+    private static let invidiousPageSize = 50
+
+    /// Videos requested from Yattee Server, which is not paginated.
+    private static let serverFeedLimit = 100
+
+    /// Whether the loaded pages may no longer match the account's feed (reads
+    /// moved, subscriptions changed), so the next refresh must replace them.
+    private var loadedPagesAreStale = false
+
     /// Active polling task for feed status (can be cancelled).
     private var pollingTask: Task<Void, Never>?
 
@@ -207,8 +217,11 @@ final class SubscriptionFeedCache {
                 return
             }
 
-            videos = cacheData.videos
+            videos = SubscriptionFeedMerge.uniqued(cacheData.videos)
             lastUpdated = cacheData.lastUpdated
+            // Lets an Invidious feed go on past what was cached; other
+            // backends ignore the request for more.
+            resumePagination(hasMore: !videos.isEmpty)
             hasLoadedOnce = true
             let videoCount = videos.count
             let oldestVideoDate = videos.compactMap { $0.publishedAt }.min()
@@ -248,9 +261,16 @@ final class SubscriptionFeedCache {
 
     func invalidate() {
         lastUpdated = nil
+        loadedPagesAreStale = true
         Task {
             await FeedCache.shared.invalidate()
         }
+    }
+
+    /// Makes the next refresh replace every loaded page, for a subscription
+    /// change on a server account: older pages may list a channel that is gone.
+    func markLoadedPagesStale() {
+        loadedPagesAreStale = true
     }
 
     /// Saves the current feed state to disk.
@@ -275,8 +295,9 @@ final class SubscriptionFeedCache {
 
         let oldCount = self.videos.count
         let oldDate = self.lastUpdated
-        self.videos = videos
+        self.videos = SubscriptionFeedMerge.uniqued(videos)
         self.lastUpdated = Date()
+        loadedPagesAreStale = false
         self.hasLoadedOnce = true
         LoggingService.shared.info(
             "Feed cache updated: \(oldCount) -> \(videos.count) videos, lastUpdated changed from \(oldDate?.description ?? "nil") to \(Date())",
@@ -291,7 +312,7 @@ final class SubscriptionFeedCache {
         guard isCurrentAccountsResult(generation) else { return }
 
         let existingIDs = Set(videos.map { $0.id })
-        let uniqueNewVideos = newVideos.filter { !existingIDs.contains($0.id) }
+        let uniqueNewVideos = SubscriptionFeedMerge.uniqued(newVideos).filter { !existingIDs.contains($0.id) }
         videos.append(contentsOf: uniqueNewVideos)
         lastUpdated = Date()
         LoggingService.shared.debug(
@@ -299,6 +320,13 @@ final class SubscriptionFeedCache {
             category: .general
         )
         saveToDisk()
+    }
+
+    /// Continues pagination after the pages the loaded videos already cover.
+    /// Rounds down: a page fetched twice is deduplicated, a skipped one is lost.
+    private func resumePagination(hasMore: Bool) {
+        currentPage = max(1, videos.count / Self.invidiousPageSize)
+        hasMorePages = hasMore
     }
 
     /// Reports what a feed request implies about the account it used.
@@ -348,6 +376,7 @@ final class SubscriptionFeedCache {
     func handleEffectiveContextChange() {
         LoggingService.shared.info("Subscription reads moved, keeping the cached feed", category: .general)
         accountGeneration += 1
+        loadedPagesAreStale = true
         cancelPolling()
         feedLoadState = .idle
         isLoading = false
@@ -383,7 +412,12 @@ final class SubscriptionFeedCache {
     ///
     /// Note: This method uses a detached task internally to prevent SwiftUI from
     /// cancelling the network request when view state changes during refresh.
-    func refresh(using appEnvironment: AppEnvironment) async {
+    ///
+    /// - Parameter keepingLoadedPages: Whether Invidious pages loaded by
+    ///   scrolling stay below the refreshed first page. Automatic refreshes keep
+    ///   them, or the feed would shrink to one page while the user is further
+    ///   down and throw them back up. Pull-to-refresh starts over.
+    func refresh(using appEnvironment: AppEnvironment, keepingLoadedPages: Bool = true) async {
         guard !isLoading else {
             LoggingService.shared.debug("Feed refresh called but already loading, skipping", category: .general)
             return
@@ -420,7 +454,11 @@ final class SubscriptionFeedCache {
             case .local:
                 await self.refreshLocalAccount(using: appEnvironment, generation: generation)
             case .invidious:
-                await self.refreshInvidiousAccount(using: appEnvironment, generation: generation)
+                await self.refreshInvidiousAccount(
+                    using: appEnvironment,
+                    generation: generation,
+                    keepingLoadedPages: keepingLoadedPages
+                )
             case .piped:
                 await self.refreshPipedAccount(using: appEnvironment, generation: generation)
             }
@@ -444,7 +482,11 @@ final class SubscriptionFeedCache {
     }
 
     /// Refreshes feed for Invidious account using authenticated feed endpoint.
-    private func refreshInvidiousAccount(using appEnvironment: AppEnvironment, generation: Int) async {
+    private func refreshInvidiousAccount(
+        using appEnvironment: AppEnvironment,
+        generation: Int,
+        keepingLoadedPages: Bool
+    ) async {
         guard let (instance, sid) = getInvidiousAuth(using: appEnvironment) else {
             LoggingService.shared.warning("Invidious account not authenticated", category: .general)
             feedLoadState = .error(.notAuthenticated)
@@ -453,11 +495,14 @@ final class SubscriptionFeedCache {
         }
 
         LoggingService.shared.info("Refreshing feed using Invidious account: \(instance.url.absoluteString)", category: .general)
-        
-        // Reset pagination for fresh refresh
-        currentPage = 1
-        
-        await refreshFromInvidiousFeed(instance: instance, sid: sid, using: appEnvironment, generation: generation)
+
+        await refreshFromInvidiousFeed(
+            instance: instance,
+            sid: sid,
+            using: appEnvironment,
+            generation: generation,
+            keepingLoadedPages: keepingLoadedPages
+        )
     }
 
     /// Gets the authenticated Invidious instance and session ID.
@@ -537,7 +582,8 @@ final class SubscriptionFeedCache {
         instance: Instance,
         sid: String,
         using appEnvironment: AppEnvironment,
-        generation: Int
+        generation: Int,
+        keepingLoadedPages: Bool
     ) async {
         isLoading = true
         feedLoadState = .loading
@@ -547,26 +593,28 @@ final class SubscriptionFeedCache {
             let response = try await appEnvironment.invidiousAPI.feed(
                 instance: instance,
                 sid: sid,
-                page: currentPage,
-                maxResults: 50
+                page: 1,
+                maxResults: Self.invidiousPageSize
             )
 
             guard isCurrentAccountsResult(generation) else { return }
 
             let feedVideos = response.videos
             LoggingService.shared.info(
-                "Invidious feed: Received \(feedVideos.count) videos (page \(currentPage))",
+                "Invidious feed: Received \(feedVideos.count) videos (page 1)",
                 category: .general
             )
             recordOutcome(nil, backend: .invidious, using: appEnvironment)
 
-            // For first page, replace all videos. For subsequent pages, this shouldn't be called.
-            update(videos: feedVideos, generation: generation)
+            let keepsPages = keepingLoadedPages && !loadedPagesAreStale
+            update(
+                videos: keepsPages ? SubscriptionFeedMerge.firstPage(feedVideos, onto: videos) : feedVideos,
+                generation: generation
+            )
             appEnvironment.dataManager.updateLastVideoPublishedDates(from: feedVideos)
 
             // Update pagination state
-            hasMorePages = response.hasMore
-            currentPage = 1
+            resumePagination(hasMore: response.hasMore)
 
             // Prefetch DeArrow branding for YouTube videos
             prefetchDeArrow(for: feedVideos, using: appEnvironment)
@@ -607,7 +655,7 @@ final class SubscriptionFeedCache {
                 instance: instance,
                 sid: sid,
                 page: nextPage,
-                maxResults: 50
+                maxResults: Self.invidiousPageSize
             )
 
             guard isCurrentAccountsResult(generation) else { return }
@@ -679,7 +727,7 @@ final class SubscriptionFeedCache {
             LoggingService.shared.debug("refreshFromStatelessServer: Calling postFeed for \(channelRequests.count) channels", category: .general)
             let response = try await yatteeServerAPI.postFeed(
                 channels: channelRequests,
-                limit: 100,
+                limit: Self.serverFeedLimit,
                 offset: 0,
                 instance: instance
             )
@@ -691,7 +739,17 @@ final class SubscriptionFeedCache {
                 "refreshFromStatelessServer: Received \(serverVideos.count) videos from server, status: \(response.status), ready: \(response.isReady)",
                 category: .general
             )
-            update(videos: serverVideos, generation: generation)
+            // A server still gathering channels answers with only the ones it
+            // has. Showing just those would shorten the feed until it is done.
+            update(
+                videos: response.isReady ? serverVideos : SubscriptionFeedMerge.partial(
+                    serverVideos,
+                    filledFrom: videos,
+                    subscribedChannelIDs: Set(subscriptions.map(\.channelID)),
+                    limit: Self.serverFeedLimit
+                ),
+                generation: generation
+            )
             appEnvironment.dataManager.updateLastVideoPublishedDates(from: serverVideos)
 
             // Prefetch DeArrow branding
@@ -787,7 +845,7 @@ final class SubscriptionFeedCache {
                     // Fetch full feed now that all channels are cached
                     if let response = try? await yatteeServerAPI.postFeed(
                         channels: channels,
-                        limit: 100,
+                        limit: Self.serverFeedLimit,
                         offset: 0,
                         instance: instance
                     ) {

@@ -176,7 +176,7 @@ struct VideoContextMenuContent: View {
         self.isDownloaded = appEnvironment?.downloadManager.isDownloaded(video.id) ?? false
         // Snapshot download for potential deletion
         self.snapshotDownload = appEnvironment?.downloadManager.download(for: video.id)
-        // Queue actions only make sense when there's already a video playing or queued
+        // "Play Next" only makes sense when there's already a video playing or queued
         let playerState = appEnvironment?.playerService.state
         self.hasQueueItems = playerState?.currentVideo != nil || playerState?.hasNext == true
     }
@@ -208,9 +208,20 @@ struct VideoContextMenuContent: View {
         context != .player
     }
 
-    /// Whether to show queue actions based on context, settings, and queue state
-    private var showQueueActions: Bool {
+    /// Whether to show "Play Next": needs a video already playing or queued.
+    private var showPlayNext: Bool {
         context != .player && queueEnabled && hasQueueItems
+    }
+
+    /// Whether to show "Add to Queue". Also offered with nothing playing or
+    /// queued, to start a queue; `IdleQueueBar` then gives access to it.
+    /// tvOS has no such bar, so there a queue still starts with a playing video.
+    private var showAddToQueue: Bool {
+        #if os(tvOS)
+        showPlayNext
+        #else
+        context != .player && queueEnabled
+        #endif
     }
 
     /// Computed at render time to always show current watch state
@@ -331,13 +342,15 @@ struct VideoContextMenuContent: View {
         }
 
         // Queue actions (hidden in player context and when queue feature is disabled)
-        if showQueueActions {
+        if showPlayNext {
             Button {
                 appEnvironment?.queueManager.playNext(video)
             } label: {
                 Label(String(localized: "video.context.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
             }
+        }
 
+        if showAddToQueue {
             Button {
                 appEnvironment?.queueManager.addToQueue(video)
             } label: {

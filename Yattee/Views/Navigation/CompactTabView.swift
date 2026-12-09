@@ -28,8 +28,9 @@ struct CompactTabView: View {
 
     /// Whether to show the mini player accessory (iOS 26.1+)
     private var shouldShowAccessory: Bool {
-        guard let state = appEnvironment?.playerService.state else { return false }
-        return state.currentVideo != nil && !state.isClosingVideo
+        guard let appEnvironment else { return false }
+        let state = appEnvironment.playerService.state
+        return (state.currentVideo != nil && !state.isClosingVideo) || appEnvironment.queueManager.hasIdleQueue
     }
 
     private var zoomTransitionsEnabled: Bool {

@@ -330,21 +330,8 @@ struct SubscriptionsView: View {
                 #endif
             }
 
-        case .loadingMore:
-            HStack(spacing: 8) {
-                ProgressView()
-                    .scaleEffect(0.8)
-                Text(String(localized: "subscriptions.loadingMore"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            #if os(tvOS)
-            .background(Color.black.opacity(0.3))
-            #endif
-
+        // Loading the next page shows its progress in `loadMoreFooter`: a banner
+        // coming and going up here would move the feed under the user's finger.
         default:
             EmptyView()
         }
@@ -479,7 +466,7 @@ struct SubscriptionsView: View {
                             guard let appEnvironment else { return }
                             LoggingService.shared.info("User initiated pull-to-refresh in Subscriptions view", category: .general)
                             await loadSubscriptionsAsync()
-                            await feedCache.refresh(using: appEnvironment)
+                            await feedCache.refresh(using: appEnvironment, keepingLoadedPages: false)
                             LoggingService.shared.info("Pull-to-refresh completed", category: .general)
                         }
                     } else {
@@ -488,7 +475,7 @@ struct SubscriptionsView: View {
                                 guard let appEnvironment else { return }
                                 LoggingService.shared.info("User initiated pull-to-refresh in Subscriptions view", category: .general)
                                 await loadSubscriptionsAsync()
-                                await feedCache.refresh(using: appEnvironment)
+                                await feedCache.refresh(using: appEnvironment, keepingLoadedPages: false)
                                 LoggingService.shared.info("Pull-to-refresh completed", category: .general)
                             }
                     }
@@ -827,16 +814,7 @@ struct SubscriptionsView: View {
                 }
 
                 // Infinite scroll trigger for Invidious feed
-                if feedCache.hasMorePages && !feedCache.isLoading {
-                    Color.clear
-                        .frame(height: 1)
-                        .onAppear {
-                            Task {
-                                guard let appEnvironment else { return }
-                                await feedCache.loadMoreInvidiousFeed(using: appEnvironment)
-                            }
-                        }
-                }
+                loadMoreFooter
             }
         } else if feedSettledOnAnsweredError {
             feedUnavailableView
@@ -1500,15 +1478,20 @@ struct SubscriptionsView: View {
             }
 
             // Infinite scroll trigger for Invidious feed
-            if feedCache.hasMorePages && !feedCache.isLoading {
-                Color.clear
-                    .frame(height: 1)
-                    .onAppear {
-                        Task {
-                            guard let appEnvironment else { return }
-                            await feedCache.loadMoreInvidiousFeed(using: appEnvironment)
-                        }
-                    }
+            loadMoreFooter
+        }
+    }
+
+    /// Loads the next page of the Invidious feed when scrolled into view, with
+    /// a spinner in its place while that runs.
+    private var loadMoreFooter: some View {
+        LoadMoreTrigger(
+            isLoading: feedCache.feedLoadState == .loadingMore,
+            hasMore: feedCache.hasMorePages && !feedCache.isLoading
+        ) {
+            Task {
+                guard let appEnvironment else { return }
+                await feedCache.loadMoreInvidiousFeed(using: appEnvironment)
             }
         }
     }

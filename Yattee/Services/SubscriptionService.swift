@@ -428,6 +428,7 @@ final class SubscriptionService {
     /// listen decide for themselves whether it concerns them.
     private func postChangeNotification(for context: DataContext) {
         guard !context.isLocal else { return }
+        SubscriptionFeedCache.shared.markLoadedPagesStale()
         NotificationCenter.default.post(name: .subscriptionsDidChange, object: nil)
     }
 }

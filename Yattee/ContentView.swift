@@ -143,22 +143,22 @@ struct ContentView: View {
     @ViewBuilder
     private func miniPlayerOverlay(appEnvironment: AppEnvironment) -> some View {
         let playerState = appEnvironment.playerService.state
-        let hasActiveVideo = playerState.currentVideo != nil
+        let showsBar = playerState.currentVideo != nil || appEnvironment.queueManager.hasIdleQueue
         let isExpanded = appEnvironment.navigationCoordinator.isPlayerExpanded
         // The expanded player is a separate window in window mode, so keep the capsule
         // visible alongside it. The inline overlay covers the window, so hide it there.
         let usesWindow = appEnvironment.settingsManager.macPlayerSeparateWindow
 
-        if hasActiveVideo && (!isExpanded || usesWindow) {
+        if showsBar && (!isExpanded || usesWindow) {
             VStack(spacing: 0) {
                 Spacer()
-                MiniPlayerView()
+                PlayerBarView()
             }
             // Float the capsule above the bottom edge (macOS uses a sidebar, not a tab bar)
             .padding(.bottom, 16)
             // Use move-only transition (no opacity) to prevent thumbnail flash during collapse
             .transition(.move(edge: .bottom))
-            .animation(.spring(response: 0.3), value: hasActiveVideo)
+            .animation(.spring(response: 0.3), value: showsBar)
         }
     }
     #endif
@@ -261,14 +261,14 @@ struct AdaptiveTabView: View {
     @ViewBuilder
     private var miniPlayerOverlay: some View {
         let playerState = appEnvironment.playerService.state
-        let hasActiveVideo = playerState.currentVideo != nil
+        let showsBar = playerState.currentVideo != nil || appEnvironment.queueManager.hasIdleQueue
 
         // Stays mounted under the expanded player: the dismiss gesture morphs
         // the video into its preview, so it must already be in place
-        if hasActiveVideo {
+        if showsBar {
             VStack(spacing: 0) {
                 Spacer()
-                MiniPlayerView()
+                PlayerBarView()
             }
             .padding(.horizontal, 16)
             // Clear the bottom tab bar (49pt)
@@ -276,7 +276,7 @@ struct AdaptiveTabView: View {
             // Use move-only transition (no opacity) to prevent thumbnail flash during collapse
             // The opacity transition caused video to appear faded during player sheet dismiss
             .transition(.move(edge: .bottom))
-            .animation(.spring(response: 0.3), value: hasActiveVideo)
+            .animation(.spring(response: 0.3), value: showsBar)
         }
     }
 

@@ -31,7 +31,7 @@ extension View {
             let behavior = settingsManager?.miniPlayerMinimizeBehavior.tabBarMinimizeBehavior ?? .onScrollDown
             self
                 .tabViewBottomAccessory(isEnabled: shouldShowAccessory) {
-                    MiniPlayerView(isTabAccessory: true)
+                    PlayerBarView(isTabAccessory: true)
                 }
                 .tabBarMinimizeBehavior(behavior)
                 // iOS 27 stopped focusing the search field when the search tab is
@@ -315,7 +315,8 @@ struct UnifiedTabView: View {
     /// subscriptions channel strip and the last rows of every list then clear
     /// it, as they clear the tab accessory.
     private var miniPlayerOverlay: some View {
-        let hasActiveVideo = appEnvironment?.playerService.state.currentVideo != nil
+        let showsBar = appEnvironment?.playerService.state.currentVideo != nil
+            || appEnvironment?.queueManager.hasIdleQueue == true
         let sidebarWidth = columnVisibility == .detailOnly
             ? 0
             : max(0, sidebarTrailingEdge - splitViewLeadingEdge)
@@ -323,8 +324,8 @@ struct UnifiedTabView: View {
         // Stays mounted under the expanded player: the dismiss gesture morphs
         // the video into its preview, so it must already be in place
         return VStack(spacing: 0) {
-            if hasActiveVideo {
-                MiniPlayerView()
+            if showsBar {
+                PlayerBarView()
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
                     // Move-only transition (no opacity) prevents a thumbnail flash during collapse
@@ -335,7 +336,7 @@ struct UnifiedTabView: View {
             miniPlayerClearance = $0
         }
         .padding(.leading, sidebarWidth)
-        .animation(.spring(response: 0.3), value: hasActiveVideo)
+        .animation(.spring(response: 0.3), value: showsBar)
     }
     #endif
 }
