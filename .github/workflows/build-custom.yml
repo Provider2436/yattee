@@ -1,0 +1,93 @@
+name: Build custom IPA
+
+# Builds an unsigned iOS app on every push to "custom" and publishes it on this
+# repository's "custom-latest" release. No Apple account or secrets needed:
+# SideStore signs the app when it installs it.
+on:
+  push:
+    branches: [custom]
+
+# A newer push replaces a build that is still running.
+concurrency:
+  group: build-custom
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: xcode-27
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select Xcode
+        # 27.2 is what the official builds use. The image's default is the
+        # fallback; the code needs at least 27.1.
+        run: |
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          fi
+          xcodebuild -version
+
+      - name: Build
+        run: |
+          xcodebuild archive \
+            -project Yattee.xcodeproj \
+            -scheme Yattee \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Yattee.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          {
+            echo '### Build errors'
+            echo '```'
+            grep -E '(error:|\*\* ARCHIVE FAILED)' "$RUNNER_TEMP/build.log" | sort -u | head -50 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+
+      - name: Package IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/Yattee.xcarchive/Products/Applications/Yattee.app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry Yattee-custom.ipa Payload
+          ls -lh Yattee-custom.ipa
+
+      - name: Publish to the custom-latest release
+        # The tag stays where it was first created (the default branch): the
+        # workflow token may not tag commits that change workflow files. The
+        # release notes name the commit that was built.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="Unsigned build of the custom branch, for SideStore.
+
+          Built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA on $(date -u '+%Y-%m-%d %H:%M') UTC."
+
+          if ! gh release view custom-latest > /dev/null 2>&1; then
+            gh release create custom-latest --prerelease --title "Custom build" --notes "$notes"
+          fi
+          gh release upload custom-latest "$RUNNER_TEMP/ipa/Yattee-custom.ipa" --clobber
+          gh release edit custom-latest --notes "$notes"
