@@ -9,7 +9,8 @@ import SwiftUI
 
 /// View modifier that wraps content in a button that plays a video when tapped.
 /// When queue is enabled and a video is playing or queued, shows a sheet with queue options.
-/// When nothing is playing or queue is disabled, plays the video directly and queues subsequent videos.
+/// When nothing is playing or queue is disabled, plays the video directly and queues subsequent videos,
+/// except from the subscriptions feed (see `QueueSource.queuesFollowingVideos`).
 struct TappableVideoModifier: ViewModifier {
     @Environment(\.appEnvironment) private var appEnvironment
     @Environment(\.presentAppSheet) private var presentAppSheet

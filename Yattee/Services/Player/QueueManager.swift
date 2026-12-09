@@ -159,6 +159,8 @@ final class QueueManager {
     typealias StreamProvider = (Video) -> (stream: Stream?, audioStream: Stream?, captions: [Caption])?
 
     /// Plays a video from a list, setting up queue and history appropriately.
+    /// For a source that doesn't queue its following videos, plays only the
+    /// video and keeps what is already queued.
     /// - Parameters:
     ///   - videos: All videos in the list
     ///   - index: Index of video to play
@@ -186,6 +188,16 @@ final class QueueManager {
                     playerService?.openVideo(video)
                 }
             }
+            return
+        }
+
+        if let queueSource, !queueSource.queuesFollowingVideos {
+            // With nothing left to play, also drop the old list's source, or its
+            // continuation would go on filling the queue.
+            if playerState?.hasNext != true {
+                clearQueue()
+            }
+            playerService?.openVideo(videos[index], startTime: startTime)
             return
         }
 

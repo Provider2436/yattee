@@ -78,6 +78,13 @@ struct SubscriptionFeedMergeTests {
 @Suite("Idle Queue")
 @MainActor
 struct IdleQueueTests {
+    @Test("Only the subscriptions feed leaves its following videos out of the queue")
+    func queuesFollowingVideos() {
+        #expect(!QueueSource.subscriptions(continuation: nil).queuesFollowingVideos)
+        #expect(QueueSource.playlist(playlistID: "PL1", continuation: nil).queuesFollowingVideos)
+        #expect(QueueSource.manual.queuesFollowingVideos)
+    }
+
     @Test("A queue is idle only while the player is empty")
     func idleQueue() {
         let environment = AppEnvironment.preview
