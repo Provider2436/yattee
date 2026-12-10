@@ -9,8 +9,7 @@ import SwiftUI
 
 /// View modifier that wraps content in a button that plays a video when tapped.
 /// When queue is enabled and a video is playing or queued, shows a sheet with queue options.
-/// When nothing is playing or queue is disabled, plays the video directly and queues subsequent videos,
-/// except from the subscriptions feed (see `QueueSource.queuesFollowingVideos`).
+/// When nothing is playing or queue is disabled, plays just that video.
 struct TappableVideoModifier: ViewModifier {
     @Environment(\.appEnvironment) private var appEnvironment
     @Environment(\.presentAppSheet) private var presentAppSheet
@@ -24,7 +23,7 @@ struct TappableVideoModifier: ViewModifier {
     /// Display label for the queue source (e.g., playlist title, channel name)
     var sourceLabel: String? = nil
 
-    /// All videos in the list (for auto-queuing subsequent videos)
+    /// All videos in the list (for moving between them on the video info page)
     var videoList: [Video]? = nil
     /// Index of this video in the list
     var videoIndex: Int? = nil
@@ -129,7 +128,7 @@ struct TappableVideoModifier: ViewModifier {
         } else if shouldShowQueueSheet {
             presentAppSheet(.queueAction(video, queueSource: queueSource))
         } else {
-            playVideoAndQueueRest()
+            playVideo()
         }
     }
     
@@ -144,13 +143,13 @@ struct TappableVideoModifier: ViewModifier {
         if shouldShowQueueSheet {
             presentAppSheet(.queueAction(video, queueSource: queueSource))
         } else {
-            playVideoAndQueueRest()
+            playVideo()
         }
     }
     
-    /// Plays the tapped video and queues all subsequent videos from the list.
+    /// Plays the tapped video.
     /// Checks resume action setting for partially watched videos.
-    private func playVideoAndQueueRest() {
+    private func playVideo() {
         guard let env = appEnvironment else { return }
 
         // Live streams have no fixed timeline, so a resume position is meaningless -
@@ -208,15 +207,8 @@ struct TappableVideoModifier: ViewModifier {
     private func playVideoWithStartTime(_ time: TimeInterval) {
         guard let env = appEnvironment else { return }
 
-        // If we have a video list, use centralized playFromList
-        if let list = videoList, let index = videoIndex {
-            env.queueManager.playFromList(
-                videos: list,
-                index: index,
-                queueSource: queueSource,
-                sourceLabel: sourceLabel,
-                startTime: time
-            )
+        if videoList != nil, videoIndex != nil {
+            env.queueManager.playSingle(video, startTime: time)
         } else if time > 0 {
             env.playerService.openVideo(video, startTime: time)
         } else {
@@ -238,7 +230,7 @@ extension View {
     ///   - includeContextMenu: Whether to include the video context menu (default: true).
     ///   - queueSource: Optional source for continuation loading when adding to queue.
     ///   - sourceLabel: Display label for the queue source (e.g., playlist title, channel name).
-    ///   - videoList: All videos in the current list (for auto-queuing subsequent videos).
+    ///   - videoList: All videos in the current list (for moving between them on the video info page).
     ///   - videoIndex: Index of this video in the list.
     ///   - loadMoreVideos: Callback to load more videos via continuation.
     func tappableVideo(

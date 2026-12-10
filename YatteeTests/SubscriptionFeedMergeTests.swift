@@ -78,18 +78,8 @@ struct SubscriptionFeedMergeTests {
 @Suite("Idle Queue")
 @MainActor
 struct IdleQueueTests {
-    @Test("Only the subscriptions feed leaves its following videos out of the queue")
-    func queuesFollowingVideos() {
-        #expect(!QueueSource.subscriptions(continuation: nil).queuesFollowingVideos)
-        #expect(QueueSource.playlist(playlistID: "PL1", continuation: nil).queuesFollowingVideos)
-        #expect(QueueSource.manual.queuesFollowingVideos)
-    }
-
-    @Test("A queue is idle only while the player is empty")
-    func idleQueue() {
-        let environment = AppEnvironment.preview
-        let state = environment.playerService.state
-        let video = Video(
+    private var video: Video {
+        Video(
             id: .global("queued"),
             title: "Queued",
             description: nil,
@@ -104,6 +94,37 @@ struct IdleQueueTests {
             isUpcoming: false,
             scheduledStartTime: nil
         )
+    }
+
+    @Test("Queueing one channel video does not pull in the rest of the channel")
+    func singleVideoKeepsQueueSource() {
+        let environment = AppEnvironment.preview
+        let queueManager = environment.queueManager
+        let wasEnabled = environment.settingsManager.queueEnabled
+        environment.settingsManager.queueEnabled = true
+        defer {
+            environment.settingsManager.queueEnabled = wasEnabled
+            queueManager.clearQueue()
+        }
+        queueManager.clearQueue()
+
+        let channel = QueueSource.channel(
+            channelID: "ch1",
+            source: .global(provider: ContentSource.youtubeProvider),
+            continuation: "more"
+        )
+        queueManager.addToQueue(video, queueSource: channel)
+        queueManager.playNext(video, queueSource: channel)
+
+        #expect(environment.playerService.state.queue.count == 2)
+        #expect(!queueManager.hasMoreItems())
+    }
+
+    @Test("A queue is idle only while the player is empty")
+    func idleQueue() {
+        let environment = AppEnvironment.preview
+        let state = environment.playerService.state
+        let video = self.video
         let wasEnabled = environment.settingsManager.queueEnabled
         environment.settingsManager.queueEnabled = true
         defer {

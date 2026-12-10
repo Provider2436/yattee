@@ -41,18 +41,6 @@ enum QueueSource: Codable, Equatable, Hashable, Sendable {
         }
     }
 
-    /// Whether playing a video from this source also queues the ones after it.
-    /// The subscriptions feed is for picking videos from, not a running order,
-    /// and filling the queue with it buries the videos added by hand.
-    var queuesFollowingVideos: Bool {
-        switch self {
-        case .subscriptions:
-            return false
-        case .channel, .playlist, .search, .manual, .mediaBrowser:
-            return true
-        }
-    }
-
     /// The continuation token, if available.
     var continuation: String? {
         switch self {

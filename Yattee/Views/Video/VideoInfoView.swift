@@ -2665,9 +2665,8 @@ struct VideoInfoView: View {
 
         guard let context = videoQueueContext,
               context.hasQueueInfo,
-              let queueManager = queueManager,
-              let list = context.videoList else {
-            // No queue context - play single video
+              let queueManager = queueManager else {
+            // Not opened from a list
             if time > 0 {
                 playerService?.openVideo(video, startTime: time, forceStartTime: forceStartTime)
             } else {
@@ -2676,17 +2675,7 @@ struct VideoInfoView: View {
             return
         }
         
-        // Use current index if navigating, otherwise use original context index
-        let playIndex = currentVideoIndex ?? context.videoIndex ?? 0
-        
-        // Play with queue context
-        queueManager.playFromList(
-            videos: list,
-            index: playIndex,
-            queueSource: context.queueSource,
-            sourceLabel: context.sourceLabel,
-            startTime: time
-        )
+        queueManager.playSingle(video, startTime: time)
     }
     
     // MARK: - Video Navigation

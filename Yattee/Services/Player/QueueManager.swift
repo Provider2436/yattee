@@ -95,15 +95,12 @@ final class QueueManager {
     // MARK: - Queue Operations
 
     /// Adds a video to the end of the queue.
+    ///
+    /// Leaves `currentQueueSource` alone: the user picked this one video, and
+    /// taking over its source would load the rest of its channel after it.
     func addToQueue(_ video: Video, queueSource: QueueSource? = nil) {
         guard isQueueEnabled else { return }
         playerState?.addToQueue(video, queueSource: queueSource ?? .manual)
-
-        // Update queue source if this is the first item or source is more specific
-        if currentQueueSource == nil || queueSource != nil {
-            currentQueueSource = queueSource
-        }
-
     }
 
     /// Adds multiple videos to the end of the queue.
@@ -119,15 +116,10 @@ final class QueueManager {
     }
 
     /// Inserts a video to play next (after the current item).
+    /// Like `addToQueue(_:queueSource:)`, leaves `currentQueueSource` alone.
     func playNext(_ video: Video, queueSource: QueueSource? = nil) {
         guard isQueueEnabled else { return }
         playerState?.insertNext(video, queueSource: queueSource ?? .manual)
-
-        // Update queue source if this is the first item
-        if currentQueueSource == nil {
-            currentQueueSource = queueSource
-        }
-
     }
 
     /// Removes a video from the queue at the specified index.
@@ -153,14 +145,26 @@ final class QueueManager {
         mediaBrowserContext = nil
     }
 
+    // MARK: - Play Single Video
+
+    /// Plays a video picked from a list to browse (feed, channel, search,
+    /// history…) without queueing the ones after it, which would bury the
+    /// videos the user adds. Keeps what is already queued.
+    func playSingle(_ video: Video, startTime: TimeInterval? = nil) {
+        // With nothing left to play, the queue's old source and label are stale.
+        if playerState?.hasNext != true {
+            clearQueue()
+        }
+        playerService?.openVideo(video, startTime: startTime)
+    }
+
     // MARK: - Play from List
 
     /// Stream info provider for downloaded content or pre-resolved streams.
     typealias StreamProvider = (Video) -> (stream: Stream?, audioStream: Stream?, captions: [Caption])?
 
-    /// Plays a video from a list, setting up queue and history appropriately.
-    /// For a source that doesn't queue its following videos, plays only the
-    /// video and keeps what is already queued.
+    /// Plays a video from a list meant to be played in order (a playlist, "Play All"),
+    /// setting up queue and history appropriately.
     /// - Parameters:
     ///   - videos: All videos in the list
     ///   - index: Index of video to play
@@ -188,16 +192,6 @@ final class QueueManager {
                     playerService?.openVideo(video)
                 }
             }
-            return
-        }
-
-        if let queueSource, !queueSource.queuesFollowingVideos {
-            // With nothing left to play, also drop the old list's source, or its
-            // continuation would go on filling the queue.
-            if playerState?.hasNext != true {
-                clearQueue()
-            }
-            playerService?.openVideo(videos[index], startTime: startTime)
             return
         }
 
