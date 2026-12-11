@@ -902,9 +902,17 @@ actor InvidiousAPI: InstanceAPI {
 
 extension InvidiousAPI {
     /// Rewrites a stream URL to route through the given instance.
-    /// Replaces the scheme, host, and port with the instance's, keeping the original path and query.
+    /// Replaces the scheme, host, and port with the instance's, keeping the original path and query,
+    /// and names the original server in a `host` parameter. Invidious can guess that server
+    /// without it, but Invidious Companion, which serves `/videoplayback` on current
+    /// instances, answers 400 instead.
     static func proxiedURL(instance: Instance, originalURL: URL) -> URL {
         var components = URLComponents(url: originalURL, resolvingAgainstBaseURL: true) ?? URLComponents()
+        if let originalHost = components.host, !originalHost.isEmpty {
+            var items = (components.queryItems ?? []).filter { $0.name != "host" }
+            items.append(URLQueryItem(name: "host", value: originalHost))
+            components.queryItems = items
+        }
         let instanceComponents = URLComponents(url: instance.url, resolvingAgainstBaseURL: true)
         components.scheme = instanceComponents?.scheme ?? "https"
         components.host = instanceComponents?.host
