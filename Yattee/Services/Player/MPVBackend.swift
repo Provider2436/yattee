@@ -459,11 +459,28 @@ final class MPVBackend: PlayerBackend {
         try await loadWithRetry(stream: stream, audioStream: audioStream, autoplay: autoplay, useEDL: actualUseEDL, loadingID: loadingID)
     }
 
-    private func loadWithRetry(stream: Stream, audioStream: Stream?, autoplay: Bool, useEDL: Bool, loadingID: UUID) async throws {
+    private func loadWithRetry(stream: Stream, audioStream: Stream?, autoplay: Bool, useEDL requestedEDL: Bool, loadingID: UUID) async throws {
         // Check if this load operation was cancelled (a new load started)
         guard currentLoadingID == loadingID else {
             LoggingService.shared.debug("MPV load operation cancelled - newer load in progress", category: .mpv)
             throw CancellationError()
+        }
+
+        // In the background the video track is loaded off (`vid=no`). Without
+        // EDL the separate audio track is only added once the file has loaded,
+        // so a video-only stream with its video off has nothing to play and mpv
+        // gives up first ("No video or audio streams selected"). Combine the two
+        // with EDL for this load; when EDL can't be used (HTTP headers, live
+        // streams), load with video on as before.
+        var useEDL = requestedEDL
+        var loadsWithoutVideo = stream.requiresVideoTrackDisabled || isVideoDisabledForBackground
+        if isVideoDisabledForBackground, !stream.requiresVideoTrackDisabled, audioStream != nil, !useEDL {
+            if (stream.httpHeaders ?? [:]).isEmpty, !stream.isLive {
+                useEDL = true
+                LoggingService.shared.debug("MPV: Using EDL for background load so the audio track loads with the video off", category: .mpv)
+            } else {
+                loadsWithoutVideo = false
+            }
         }
 
         // Reset state (but keep videoWidth/videoHeight for smooth aspect ratio transition)
@@ -512,7 +529,7 @@ final class MPVBackend: PlayerBackend {
         #endif
 
         // Load the stream
-        isLoadedWithoutVideo = stream.requiresVideoTrackDisabled || isVideoDisabledForBackground
+        isLoadedWithoutVideo = loadsWithoutVideo
         do {
             try mpvClient?.loadFile(
                 stream.url,
