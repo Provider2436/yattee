@@ -512,13 +512,14 @@ final class MPVBackend: PlayerBackend {
         #endif
 
         // Load the stream
+        isLoadedWithoutVideo = stream.requiresVideoTrackDisabled || isVideoDisabledForBackground
         do {
             try mpvClient?.loadFile(
                 stream.url,
                 audioURL: audioStream?.url,
                 httpHeaders: stream.httpHeaders,
                 useEDL: useEDL,
-                disableVideoTrack: stream.requiresVideoTrackDisabled || isVideoDisabledForBackground
+                disableVideoTrack: isLoadedWithoutVideo
             )
             
             // Give MPV a moment to process the loadfile command
@@ -790,6 +791,7 @@ final class MPVBackend: PlayerBackend {
         bufferedTime = 0
         currentStream = nil
         loadedStreamHasVideo = false
+        isLoadedWithoutVideo = false
         resetHwdecFallbackTracking()
         #if os(tvOS)
         videoGamma = ""
@@ -1064,6 +1066,13 @@ final class MPVBackend: PlayerBackend {
     /// Whether the loaded stream has a video track to decode. (`currentStream`
     /// is only kept for retries and is cleared once loading succeeds.)
     private var loadedStreamHasVideo = false
+
+    /// The current file was loaded with its video track off (`vid=no`): an
+    /// audio-only variant, or any stream loaded while video is off in the
+    /// background, such as the next video of the queue. No frame is drawn
+    /// and no video size is reported for it, so it is ready once playback
+    /// can begin, like an audio-only stream.
+    private var isLoadedWithoutVideo = false
 
     #if os(iOS)
     private func scheduleBackgroundVideoDisable() {
@@ -1896,8 +1905,20 @@ extension MPVBackend: MPVClientDelegate {
     /// Mark as ready if this is an audio-only stream detected by MPV
     /// Audio-only streams (like SoundCloud) have no video codec and zero dimensions
     /// This is a fallback when no video frames or dimensions are available
+    ///
+    /// Also covers a file loaded with its video track off (`isLoadedWithoutVideo`).
+    /// Without this, the next queued video loaded while the app is in the
+    /// background never became ready, and only started once the app was
+    /// opened again and video decoding came back on.
     private func checkAndMarkReadyIfAudioOnlyDetected() {
         guard !isReady, !isSeeking else { return }
+        if isLoadedWithoutVideo {
+            // Video size and codec may still be those of the previous video.
+            guard duration > 0 else { return }
+            LoggingService.shared.debug("MPV: Marking ready for stream loaded without video", category: .mpv)
+            markReadyWithoutVideo()
+            return
+        }
         // Only apply this path for streams the user actually selected as audio-only.
         // For video streams with a separate audio track (DASH), PLAYBACK_RESTART can
         // fire before mpv has demuxed the video — videoWidth/codec are still 0 — and
@@ -1910,6 +1931,11 @@ extension MPVBackend: MPVClientDelegate {
         guard duration > 0 else { return }
 
         LoggingService.shared.debug("MPV: Marking ready for audio-only stream (no video track detected)", category: .mpv)
+        markReadyWithoutVideo()
+    }
+
+    /// Marks the load ready without a rendered frame, starting playback if it waits on that.
+    private func markReadyWithoutVideo() {
         isReady = true
         hasStartedPlayback = true
 
