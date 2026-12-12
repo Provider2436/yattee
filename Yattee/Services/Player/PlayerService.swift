@@ -3187,7 +3187,7 @@ extension PlayerService: PlayerBackendDelegate {
         // and the auto-play-next setting (that setting governs advancing to the next video)
         if state.queueMode == .repeatOne {
             Task {
-                await playNext()
+                await playNextKeepingAppRunning()
             }
             return
         }
@@ -3204,7 +3204,7 @@ extension PlayerService: PlayerBackendDelegate {
 
             if isSheetCollapsed || isInBackground || isPiPActive {
                 Task {
-                    await playNext()
+                    await playNextKeepingAppRunning()
                 }
             } else {
                 // UI will handle countdown - allow sleep while waiting
@@ -3239,7 +3239,44 @@ extension PlayerService: PlayerBackendDelegate {
             // Show toast notification
             toastManager?.showInfo(String(localized: "player.error.skippingToNext.title"))
 
-            await playNext()
+            await playNextKeepingAppRunning()
         }
     }
+
+    /// Plays the next video from the queue without being suspended halfway.
+    ///
+    /// Once a video ends nothing is playing, and iOS suspends an app in the
+    /// background as soon as its audio stops. Loading the next video (fetching
+    /// its streams, opening them in mpv) then froze until the app was opened
+    /// again, so the queue never advanced with the screen off or in another app.
+    private func playNextKeepingAppRunning() async {
+        #if os(iOS)
+        let activity = UIApplication.shared.applicationState == .active
+            ? nil
+            : BackgroundActivity(name: "PlayNextInQueue")
+        defer { activity?.end() }
+        #endif
+        await playNext()
+    }
 }
+
+#if os(iOS)
+/// Asks iOS to keep the app running in the background until `end()`, or until
+/// the time iOS allows runs out.
+@MainActor
+private final class BackgroundActivity {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
+}
+#endif
