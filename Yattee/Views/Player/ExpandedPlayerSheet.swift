@@ -64,7 +64,7 @@ struct ExpandedPlayerSheet: View {
     /// Whether to use compact panel (no description) - animated state
     @State var useCompactPanel: Bool = false
     /// Track if we're in widescreen layout for status bar hiding
-    @State private var isInWideScreenLayout = false
+    @State var isInWideScreenLayout = false
     /// Active player controls layout from preset (loaded once, updated on notification)
     // Seeded from the warm cache so the first frames resolve the correct
     // layout (corner mode) instead of flashing the default stacked layout;

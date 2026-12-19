@@ -110,20 +110,53 @@ extension ExpandedPlayerSheet {
             // Replay button
             PlayerOverlayButton(icon: "arrow.counterclockwise", action: restartPlayback)
 
-            // Close button (styled like cancel button from countdown screen)
-            Button {
-                closeVideo()
-            } label: {
-                Text(String(localized: "player.close"))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 8)
-                    .glassBackground(.regular, in: .capsule, fallback: .ultraThinMaterial)
+            HStack(spacing: 16) {
+                exitFullscreenButton
+
+                // Close button (styled like cancel button from countdown screen)
+                Button {
+                    closeVideo()
+                } label: {
+                    Text(String(localized: "player.close"))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 8)
+                        .glassBackground(.regular, in: .capsule, fallback: .ultraThinMaterial)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             .environment(\.colorScheme, .dark)
         }
+    }
+
+    /// Leaves landscape full screen from the end screen, so the video's details
+    /// and comments can be read after it ends. The end screen hides the player
+    /// controls and their full screen button, so closing the video was the only
+    /// way out, and rotating the phone doesn't help with orientation lock on.
+    /// Shown on iPhone in landscape only.
+    @ViewBuilder
+    var exitFullscreenButton: some View {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone,
+           isInWideScreenLayout,
+           OrientationManager.shared.canRotateProgrammatically {
+            Button {
+                toggleFullscreen()
+            } label: {
+                Label(
+                    String(localized: "player.endScreen.exitFullscreen", defaultValue: "Exit Full Screen"),
+                    systemImage: "arrow.down.right.and.arrow.up.left"
+                )
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white.opacity(0.8))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .glassBackground(.regular, in: .capsule, fallback: .ultraThinMaterial)
+            }
+            .buttonStyle(.plain)
+        }
+        #endif
     }
 
     // MARK: - Recommended Videos Overlay
@@ -156,6 +189,8 @@ extension ExpandedPlayerSheet {
                         .glassBackground(.regular, in: .capsule, fallback: .ultraThinMaterial)
                 }
                 .buttonStyle(.plain)
+
+                exitFullscreenButton
 
                 Button {
                     closeVideo()
